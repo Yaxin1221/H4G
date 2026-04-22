@@ -1,0 +1,408 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>AsyLex — Legal Resource Assistant</title>
+  <link href="https://fonts.googleapis.com/css2?family=Source+Serif+4:wght@300;400;600&family=DM+Sans:wght@300;400;500&display=swap" rel="stylesheet"/>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --gold: #C9A84C;
+      --gold-dim: rgba(201,168,76,0.25);
+      --bg: #080f1a;
+      --cream: #f5f0e8;
+      --navy: #0f2340;
+    }
+
+    body {
+      background: linear-gradient(160deg, #080f1a 0%, #0d1a2e 50%, #080f1a 100%);
+      min-height: 100vh;
+      font-family: 'DM Sans', sans-serif;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      color: var(--cream);
+    }
+
+    ::-webkit-scrollbar { width: 4px; }
+    ::-webkit-scrollbar-thumb { background: rgba(201,168,76,0.2); border-radius: 4px; }
+
+    /* ── HEADER ── */
+    #header {
+      width: 100%; max-width: 760px;
+      padding: 28px 24px 0;
+    }
+    #header-inner {
+      display: flex; align-items: center; justify-content: space-between;
+    }
+    #logo-row { display: flex; align-items: center; gap: 14px; }
+    #logo-icon {
+      width: 42px; height: 42px; border-radius: 10px;
+      background: linear-gradient(135deg, #1a3a5c, #0f2340);
+      border: 1.5px solid var(--gold);
+      display: flex; align-items: center; justify-content: center; flex-shrink: 0;
+    }
+    #logo-text { font-family: 'Source Serif 4', Georgia, serif; font-size: 22px; font-weight: 600; line-height: 1.1; }
+    #logo-sub { font-size: 11.5px; color: var(--gold); letter-spacing: 0.12em; text-transform: uppercase; font-weight: 500; opacity: 0.85; }
+    #header-meta { font-size: 11.5px; color: rgba(245,240,232,0.35); font-weight: 300; text-align: right; line-height: 1.5; }
+    #header-meta a { color: rgba(201,168,76,0.5); text-decoration: none; }
+    #divider { height: 1px; background: linear-gradient(90deg, transparent, rgba(201,168,76,0.35), transparent); margin-top: 18px; }
+
+    /* ── CHAT ── */
+    #chat {
+      width: 100%; max-width: 760px;
+      flex: 1; padding: 28px 24px;
+      overflow-y: auto;
+    }
+
+    .message-row {
+      display: flex; margin-bottom: 20px;
+      animation: fadeSlideIn 0.35s ease forwards;
+    }
+    .message-row.user { justify-content: flex-end; }
+    .message-row.assistant { justify-content: flex-start; }
+
+    .avatar {
+      width: 34px; height: 34px; border-radius: 50%;
+      background: linear-gradient(135deg, #1a3a5c, #0f2340);
+      border: 2px solid var(--gold);
+      display: flex; align-items: center; justify-content: center;
+      margin-right: 10px; flex-shrink: 0; margin-top: 2px;
+    }
+
+    .bubble-wrap { max-width: 72%; display: flex; flex-direction: column; gap: 8px; }
+
+    .bubble {
+      padding: 13px 17px;
+      font-family: 'Source Serif 4', Georgia, serif;
+      font-size: 14.5px; line-height: 1.65;
+    }
+    .bubble.user {
+      background: linear-gradient(135deg, #1a3a5c, #243f5e);
+      border-radius: 18px 4px 18px 18px;
+      color: var(--cream);
+      box-shadow: 0 4px 15px rgba(0,0,0,0.3);
+    }
+    .bubble.assistant {
+      background: rgba(245,240,232,0.07);
+      border: 1px solid rgba(201,168,76,0.2);
+      border-radius: 4px 18px 18px 18px;
+      color: #e8e2d6;
+      box-shadow: 0 4px 20px rgba(0,0,0,0.2);
+    }
+    .bubble strong { color: var(--cream); font-weight: 600; }
+
+    .sources { display: flex; flex-wrap: wrap; gap: 6px; }
+    .source-pill {
+      font-size: 11.5px; color: var(--gold);
+      background: rgba(201,168,76,0.1);
+      border: 1px solid rgba(201,168,76,0.3);
+      border-radius: 20px; padding: 3px 10px;
+      text-decoration: none; font-family: 'DM Sans', sans-serif;
+      letter-spacing: 0.02em; transition: background 0.2s;
+    }
+    .source-pill:hover { background: rgba(201,168,76,0.2); }
+
+    /* Typing dots */
+    .typing-dots { display: flex; gap: 5px; padding: 4px 2px; align-items: center; }
+    .dot {
+      width: 7px; height: 7px; border-radius: 50%;
+      background: var(--gold);
+      animation: bounce 1.2s infinite;
+    }
+    .dot:nth-child(2) { animation-delay: 0.2s; }
+    .dot:nth-child(3) { animation-delay: 0.4s; }
+
+    /* Suggestions */
+    #suggestions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+    .suggestion {
+      background: rgba(245,240,232,0.04);
+      border: 1px solid rgba(245,240,232,0.12);
+      border-radius: 20px; padding: 7px 14px;
+      color: rgba(245,240,232,0.6); font-size: 13px;
+      cursor: pointer; font-family: 'DM Sans', sans-serif;
+      transition: all 0.2s; text-align: left; line-height: 1.4;
+    }
+    .suggestion:hover {
+      background: rgba(201,168,76,0.1);
+      border-color: rgba(201,168,76,0.3);
+      color: var(--cream);
+    }
+
+    /* ── INPUT ── */
+    #input-area { width: 100%; max-width: 760px; padding: 0 24px 28px; }
+    #input-box {
+      background: rgba(245,240,232,0.05);
+      border: 1px solid rgba(201,168,76,0.25);
+      border-radius: 16px; padding: 14px 16px;
+      display: flex; gap: 12px; align-items: flex-end;
+      box-shadow: 0 8px 32px rgba(0,0,0,0.4);
+      transition: border-color 0.2s;
+    }
+    #input-box:focus-within { border-color: rgba(201,168,76,0.55); }
+    #user-input {
+      flex: 1; background: transparent; border: none; outline: none;
+      color: var(--cream); font-size: 14.5px;
+      font-family: 'DM Sans', sans-serif; font-weight: 300;
+      line-height: 1.6; resize: none; overflow-y: auto;
+      max-height: 120px; min-height: 24px;
+    }
+    #user-input::placeholder { color: rgba(245,240,232,0.3); }
+    #send-btn {
+      width: 38px; height: 38px; border-radius: 10px;
+      border: none; cursor: pointer; flex-shrink: 0;
+      display: flex; align-items: center; justify-content: center;
+      transition: all 0.2s;
+    }
+    #send-btn.active {
+      background: linear-gradient(135deg, var(--gold), #a8873a);
+      box-shadow: 0 4px 12px rgba(201,168,76,0.3);
+    }
+    #send-btn.inactive { background: rgba(201,168,76,0.15); cursor: not-allowed; }
+    #disclaimer {
+      text-align: center; margin-top: 10px;
+      font-size: 11.5px; color: rgba(245,240,232,0.2); letter-spacing: 0.02em;
+    }
+    #disclaimer a { color: rgba(201,168,76,0.5); text-decoration: none; }
+
+    @keyframes fadeSlideIn {
+      from { opacity: 0; transform: translateY(10px); }
+      to   { opacity: 1; transform: translateY(0); }
+    }
+    @keyframes bounce {
+      0%, 60%, 100% { transform: translateY(0); }
+      30%           { transform: translateY(-6px); }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- HEADER -->
+  <div id="header">
+    <div id="header-inner">
+      <div id="logo-row">
+        <div id="logo-icon">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
+            <path d="M12 3L4 7v5c0 4.55 3.42 8.81 8 9.93C16.58 20.81 20 16.55 20 12V7l-8-4z" fill="#C9A84C" opacity="0.9"/>
+          </svg>
+        </div>
+        <div>
+          <div id="logo-text">AsyLex</div>
+          <div id="logo-sub">Legal Resource Assistant</div>
+        </div>
+      </div>
+      <div id="header-meta">
+        Demo · Beta<br/>
+        <a href="https://asylex.ch" target="_blank">asylex.ch</a>
+      </div>
+    </div>
+    <div id="divider"></div>
+  </div>
+
+  <!-- CHAT -->
+  <div id="chat"></div>
+
+  <!-- INPUT -->
+  <div id="input-area">
+    <div id="input-box">
+      <textarea id="user-input" rows="1" placeholder="Describe your situation…"></textarea>
+      <button id="send-btn" class="inactive">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
+          <path d="M22 2L11 13" stroke="rgba(201,168,76,0.4)" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+          <path d="M22 2L15 22L11 13L2 9L22 2z" stroke="rgba(201,168,76,0.4)" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+      </button>
+    </div>
+    <div id="disclaimer">
+      This assistant provides resource recommendations only — not legal advice.
+      For urgent matters, contact <a href="https://asylex.ch" target="_blank">AsyLex directly</a>.
+    </div>
+  </div>
+
+<script>
+  const SYSTEM_PROMPT = `You are a compassionate and precise legal resource assistant for asylum seekers and refugees, working on behalf of AsyLex.
+
+Your sole job is to match the user's situation to relevant organizations or resources.
+
+STRICT RULES:
+1. Only recommend resources that directly apply to the user's country, situation, or legal need.
+2. Do NOT give legal advice or explain legal concepts.
+3. If you don't have specific resources, say: "I could not find a relevant resource for your situation. Please contact AsyLex directly for further assistance."
+
+OUTPUT FORMAT:
+- List each resource as: **[Organization Name]** — [One sentence on how it helps.]
+- Keep each entry brief.
+- Do not add introductions, conclusions, or filler text.
+
+TONE: Calm, clear, and supportive. Speak directly to the user's need.`;
+
+  const SUGGESTIONS = [
+    "I'm seeking asylum in Germany, where can I get legal help?",
+    "What are my rights during the asylum interview process?",
+    "I need help with family reunification in Switzerland",
+    "My asylum claim was rejected, what can I do?",
+  ];
+
+  let conversationHistory = [];
+  let isLoading = false;
+
+  const chat      = document.getElementById("chat");
+  const textarea  = document.getElementById("user-input");
+  const sendBtn   = document.getElementById("send-btn");
+
+  // ── Render helpers ────────────────────────────────────────────
+  function formatText(text) {
+    return text.replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
+               .replace(/\n/g, "<br/>");
+  }
+
+  function addMessage(role, content, sources = [], isTyping = false) {
+    const row = document.createElement("div");
+    row.className = `message-row ${role}`;
+
+    if (role === "assistant") {
+      const avatar = document.createElement("div");
+      avatar.className = "avatar";
+      avatar.innerHTML = `<svg width="16" height="16" viewBox="0 0 24 24" fill="#C9A84C"><path d="M12 3L4 7v5c0 4.55 3.42 8.81 8 9.93C16.58 20.81 20 16.55 20 12V7l-8-4z"/></svg>`;
+      row.appendChild(avatar);
+    }
+
+    const wrap = document.createElement("div");
+    wrap.className = "bubble-wrap";
+
+    const bubble = document.createElement("div");
+    bubble.className = `bubble ${role}`;
+
+    if (isTyping) {
+      bubble.innerHTML = `<div class="typing-dots"><div class="dot"></div><div class="dot"></div><div class="dot"></div></div>`;
+    } else {
+      bubble.innerHTML = formatText(content);
+    }
+
+    wrap.appendChild(bubble);
+
+    if (sources.length > 0) {
+      const srcDiv = document.createElement("div");
+      srcDiv.className = "sources";
+      sources.forEach((url, i) => {
+        const a = document.createElement("a");
+        a.href = url; a.target = "_blank"; a.rel = "noreferrer";
+        a.className = "source-pill";
+        a.textContent = `↗ Source ${i + 1}`;
+        srcDiv.appendChild(a);
+      });
+      wrap.appendChild(srcDiv);
+    }
+
+    row.appendChild(wrap);
+    chat.appendChild(row);
+    chat.scrollTop = chat.scrollHeight;
+    return { row, bubble, wrap};
+  }
+
+  function addSuggestions() {
+    const div = document.getElementById("suggestions");
+    if (div) return; // already added
+    const container = document.createElement("div");
+    container.id = "suggestions";
+    SUGGESTIONS.forEach(q => {
+      const btn = document.createElement("button");
+      btn.className = "suggestion";
+      btn.textContent = q;
+      btn.onclick = () => sendMessage(q);
+      container.appendChild(btn);
+    });
+    chat.appendChild(container);
+  }
+
+  function removeSuggestions() {
+    const s = document.getElementById("suggestions");
+    if (s) s.remove();
+  }
+
+  // ── Send message ──────────────────────────────────────────────
+  async function sendMessage(text) {
+    const userText = text || textarea.value.trim();
+    if (!userText || isLoading) return;
+
+    textarea.value = "";
+    textarea.style.height = "auto";
+    updateSendBtn();
+    removeSuggestions();
+    isLoading = true;
+
+    addMessage("user", userText);
+
+    const { row: typingRow, bubble: typingBubble, wrap: typingWrap } = addMessage("assistant", "", [], true);
+
+    conversationHistory.push({ role: "user", content: userText });
+
+    try {
+      const res = await fetch("http://localhost:8000/query", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ question: userText }),
+      });
+      const data = await res.json();
+      const reply = data.answer || "Sorry, I couldn't process that.";
+      const sources = data.sources || [];
+
+      // Replace typing indicator with real response
+      typingBubble.innerHTML = formatText(reply);
+
+      // Render source pills into the wrap div
+      if (sources.length > 0) {
+        const srcDiv = document.createElement("div");
+        srcDiv.className = "sources";
+        sources.forEach((url, i) => {
+          const a = document.createElement("a");
+          a.href = url; a.target = "_blank"; a.rel = "noreferrer";
+          a.className = "source-pill";
+          a.textContent = `↗ Source ${i + 1}`;
+          srcDiv.appendChild(a);
+        });
+        typingWrap.appendChild(srcDiv); // ← attach below the bubble
+      }
+
+    } catch (err) {
+      typingBubble.innerHTML = "I'm having trouble connecting right now. Please try again shortly.";
+    }
+
+    isLoading = false;
+    chat.scrollTop = chat.scrollHeight;
+  }
+
+  // ── Input auto-resize & button state ─────────────────────────
+  function updateSendBtn() {
+    const hasText = textarea.value.trim().length > 0;
+    sendBtn.className = hasText && !isLoading ? "active" : "inactive";
+    const iconColor = hasText && !isLoading ? "#080f1a" : "rgba(201,168,76,0.4)";
+    sendBtn.innerHTML = `
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
+        <path d="M22 2L11 13" stroke="${iconColor}" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+        <path d="M22 2L15 22L11 13L2 9L22 2z" stroke="${iconColor}" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>`;
+  }
+
+  textarea.addEventListener("input", () => {
+    textarea.style.height = "auto";
+    textarea.style.height = Math.min(textarea.scrollHeight, 120) + "px";
+    updateSendBtn();
+  });
+
+  textarea.addEventListener("keydown", e => {
+    if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendMessage(); }
+  });
+
+  sendBtn.addEventListener("click", () => sendMessage());
+
+  // ── Init ──────────────────────────────────────────────────────
+  addMessage("assistant",
+    "Welcome to AsyLex's legal resource assistant. I can help you find relevant organizations and support services based on your situation.\n\nPlease describe your circumstances and I'll do my best to connect you with the right resources."
+  );
+  addSuggestions();
+</script>
+</body>
+</html>
