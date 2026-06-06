@@ -50,6 +50,67 @@
     #header-meta a { color: rgba(201,168,76,0.5); text-decoration: none; }
     #divider { height: 1px; background: linear-gradient(90deg, transparent, rgba(201,168,76,0.35), transparent); margin-top: 18px; }
 
+    /* ── NEW CHAT BUTTON ── */
+    #new-chat-btn {
+      display: flex; align-items: center; gap: 7px;
+      background: rgba(201,168,76,0.08);
+      border: 1px solid rgba(201,168,76,0.3);
+      border-radius: 10px; padding: 7px 13px;
+      color: var(--gold); font-size: 12.5px;
+      font-family: 'DM Sans', sans-serif; font-weight: 500;
+      cursor: pointer; letter-spacing: 0.04em;
+      transition: all 0.2s; white-space: nowrap;
+      text-transform: uppercase;
+    }
+    #new-chat-btn:hover {
+      background: rgba(201,168,76,0.18);
+      border-color: rgba(201,168,76,0.55);
+      box-shadow: 0 2px 12px rgba(201,168,76,0.15);
+    }
+    #new-chat-btn svg { flex-shrink: 0; }
+
+    /* ── CONFIRM OVERLAY ── */
+    #confirm-overlay {
+      display: none; position: fixed; inset: 0;
+      background: rgba(8,15,26,0.82); backdrop-filter: blur(6px);
+      z-index: 100; align-items: center; justify-content: center;
+    }
+    #confirm-overlay.visible { display: flex; }
+    #confirm-box {
+      background: linear-gradient(145deg, #0f2340, #1a3a5c);
+      border: 1px solid rgba(201,168,76,0.35);
+      border-radius: 18px; padding: 32px 36px;
+      max-width: 360px; width: 90%; text-align: center;
+      box-shadow: 0 24px 60px rgba(0,0,0,0.6);
+      animation: fadeSlideIn 0.25s ease forwards;
+    }
+    #confirm-box h3 {
+      font-family: 'Source Serif 4', Georgia, serif;
+      font-size: 18px; color: var(--cream); margin-bottom: 10px;
+    }
+    #confirm-box p {
+      font-size: 13.5px; color: rgba(245,240,232,0.55);
+      line-height: 1.55; margin-bottom: 24px;
+    }
+    #confirm-actions { display: flex; gap: 10px; justify-content: center; }
+    .confirm-btn {
+      padding: 9px 22px; border-radius: 10px; border: none;
+      font-size: 13px; font-family: 'DM Sans', sans-serif;
+      font-weight: 500; cursor: pointer; transition: all 0.2s;
+    }
+    #confirm-yes {
+      background: linear-gradient(135deg, var(--gold), #a8873a);
+      color: #080f1a;
+      box-shadow: 0 4px 12px rgba(201,168,76,0.25);
+    }
+    #confirm-yes:hover { opacity: 0.88; }
+    #confirm-no {
+      background: rgba(245,240,232,0.07);
+      border: 1px solid rgba(245,240,232,0.15);
+      color: rgba(245,240,232,0.6);
+    }
+    #confirm-no:hover { background: rgba(245,240,232,0.12); }
+
     /* ── CHAT ── */
     #chat {
       width: 100%; max-width: 760px;
@@ -115,20 +176,19 @@
     .dot:nth-child(2) { animation-delay: 0.2s; }
     .dot:nth-child(3) { animation-delay: 0.4s; }
 
-    /* Suggestions */
-    #suggestions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+    /* Intake Option Chips */
+    #suggestions { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; width: 100%; max-width: 480px; }
     .suggestion {
       background: rgba(245,240,232,0.04);
-      border: 1px solid rgba(245,240,232,0.12);
-      border-radius: 20px; padding: 7px 14px;
-      color: rgba(245,240,232,0.6); font-size: 13px;
+      border: 1px solid rgba(201,168,76,0.25);
+      border-radius: 12px; padding: 12px 16px;
+      color: var(--cream); font-size: 14px;
       cursor: pointer; font-family: 'DM Sans', sans-serif;
       transition: all 0.2s; text-align: left; line-height: 1.4;
     }
     .suggestion:hover {
-      background: rgba(201,168,76,0.1);
-      border-color: rgba(201,168,76,0.3);
-      color: var(--cream);
+      background: rgba(201,168,76,0.15);
+      border-color: rgba(201,168,76,0.5);
     }
 
     /* ── INPUT ── */
@@ -193,12 +253,32 @@
           <div id="logo-sub">Legal Resource Assistant</div>
         </div>
       </div>
-      <div id="header-meta">
-        Demo · Beta<br/>
-        <a href="https://asylex.ch" target="_blank">asylex.ch</a>
+      <div style="display:flex; align-items:center; gap:14px;">
+        <button id="new-chat-btn" onclick="requestNewChat()">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 .49-3.07"/>
+          </svg>
+          New Chat
+        </button>
+        <div id="header-meta">
+          Demo · Beta<br/>
+          <a href="https://asylex.ch" target="_blank">asylex.ch</a>
+        </div>
       </div>
     </div>
     <div id="divider"></div>
+  </div>
+
+  <!-- NEW CHAT CONFIRM OVERLAY -->
+  <div id="confirm-overlay">
+    <div id="confirm-box">
+      <h3>Start a new chat?</h3>
+      <p>Your current conversation will be lost. This cannot be undone.</p>
+      <div id="confirm-actions">
+        <button class="confirm-btn" id="confirm-no" onclick="closeConfirm()">Cancel</button>
+        <button class="confirm-btn" id="confirm-yes" onclick="confirmNewChat()">Start Fresh</button>
+      </div>
+    </div>
   </div>
 
   <!-- CHAT -->
@@ -207,7 +287,7 @@
   <!-- INPUT -->
   <div id="input-area">
     <div id="input-box">
-      <textarea id="user-input" rows="1" placeholder="Describe your situation…"></textarea>
+      <textarea id="user-input" rows="1" placeholder="Please finish the setup steps above..." disabled></textarea>
       <button id="send-btn" class="inactive">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
           <path d="M22 2L11 13" stroke="rgba(201,168,76,0.4)" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
@@ -222,40 +302,36 @@
   </div>
 
 <script>
-  const SYSTEM_PROMPT = `You are a compassionate and precise legal resource assistant for asylum seekers and refugees, working on behalf of AsyLex.
-
-Your sole job is to match the user's situation to relevant organizations or resources.
-
-STRICT RULES:
-1. Only recommend resources that directly apply to the user's country, situation, or legal need.
-2. Do NOT give legal advice or explain legal concepts.
-3. If you don't have specific resources, say: "I could not find a relevant resource for your situation. Please contact AsyLex directly for further assistance."
-
-OUTPUT FORMAT:
-- List each resource as: **[Organization Name]** — [One sentence on how it helps.]
-- Keep each entry brief.
-- Do not add introductions, conclusions, or filler text.
-
-TONE: Calm, clear, and supportive. Speak directly to the user's need.`;
-
-  const SUGGESTIONS = [
-    "I'm seeking asylum in Germany, where can I get legal help?",
-    "What are my rights during the asylum interview process?",
-    "I need help with family reunification in Switzerland",
-    "My asylum claim was rejected, what can I do?",
-  ];
-
-  let conversationHistory = [];
+  // ── State ─────────────────────────────────────────────────────────────
+  let currentSessionId = null;
+  let currentPhase = "intake";
   let isLoading = false;
+  // Stores the last free-text situation the user typed, so we can
+  // auto-fire it as the first RAG query once filtering is done.
+  let pendingSituationText = null;
 
-  const chat      = document.getElementById("chat");
-  const textarea  = document.getElementById("user-input");
-  const sendBtn   = document.getElementById("send-btn");
+  const chat     = document.getElementById("chat");
+  const textarea = document.getElementById("user-input");
+  const sendBtn  = document.getElementById("send-btn");
 
-  // ── Render helpers ────────────────────────────────────────────
+  // ── Helpers ───────────────────────────────────────────────────────────
   function formatText(text) {
     return text.replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
                .replace(/\n/g, "<br/>");
+  }
+
+  function appendSources(wrap, sources) {
+    if (!sources || sources.length === 0) return;
+    const srcDiv = document.createElement("div");
+    srcDiv.className = "sources";
+    sources.forEach((url, i) => {
+      const a = document.createElement("a");
+      a.href = url; a.target = "_blank"; a.rel = "noreferrer";
+      a.className = "source-pill";
+      a.textContent = `↗ Source ${i + 1}`;
+      srcDiv.appendChild(a);
+    });
+    wrap.appendChild(srcDiv);
   }
 
   function addMessage(role, content, sources = [], isTyping = false) {
@@ -274,111 +350,272 @@ TONE: Calm, clear, and supportive. Speak directly to the user's need.`;
 
     const bubble = document.createElement("div");
     bubble.className = `bubble ${role}`;
-
-    if (isTyping) {
-      bubble.innerHTML = `<div class="typing-dots"><div class="dot"></div><div class="dot"></div><div class="dot"></div></div>`;
-    } else {
-      bubble.innerHTML = formatText(content);
-    }
+    bubble.innerHTML = isTyping
+      ? `<div class="typing-dots"><div class="dot"></div><div class="dot"></div><div class="dot"></div></div>`
+      : formatText(content);
 
     wrap.appendChild(bubble);
-
-    if (sources.length > 0) {
-      const srcDiv = document.createElement("div");
-      srcDiv.className = "sources";
-      sources.forEach((url, i) => {
-        const a = document.createElement("a");
-        a.href = url; a.target = "_blank"; a.rel = "noreferrer";
-        a.className = "source-pill";
-        a.textContent = `↗ Source ${i + 1}`;
-        srcDiv.appendChild(a);
-      });
-      wrap.appendChild(srcDiv);
-    }
-
+    appendSources(wrap, sources);
     row.appendChild(wrap);
     chat.appendChild(row);
     chat.scrollTop = chat.scrollHeight;
-    return { row, bubble, wrap};
+    return { row, bubble, wrap };
   }
 
-  function addSuggestions() {
-    const div = document.getElementById("suggestions");
-    if (div) return; // already added
+  function renderButtonLabels(labels) {
+    removeButtons();
     const container = document.createElement("div");
     container.id = "suggestions";
-    SUGGESTIONS.forEach(q => {
+    Object.entries(labels).forEach(([slugKey, humanLabel]) => {
       const btn = document.createElement("button");
       btn.className = "suggestion";
-      btn.textContent = q;
-      btn.onclick = () => sendMessage(q);
+      btn.textContent = humanLabel;
+      btn.onclick = () => handleIntakeSubmission(slugKey, humanLabel);
       container.appendChild(btn);
     });
     chat.appendChild(container);
+    chat.scrollTop = chat.scrollHeight;
   }
 
-  function removeSuggestions() {
+  function removeButtons() {
     const s = document.getElementById("suggestions");
     if (s) s.remove();
   }
 
-  // ── Send message ──────────────────────────────────────────────
-  async function sendMessage(text) {
-    const userText = text || textarea.value.trim();
+  function enableChat(placeholder = "Ask a question about your matching resources...") {
+    textarea.removeAttribute("disabled");
+    textarea.placeholder = placeholder;
+    textarea.focus();
+    updateSendBtn();
+  }
+
+  // ── New Chat ──────────────────────────────────────────────────────────
+  function requestNewChat() {
+    document.getElementById("confirm-overlay").classList.add("visible");
+  }
+  function closeConfirm() {
+    document.getElementById("confirm-overlay").classList.remove("visible");
+  }
+  function confirmNewChat() {
+    closeConfirm();
+    // Reset state
+    currentSessionId = null;
+    currentPhase = "intake";
+    isLoading = false;
+    pendingSituationText = null;
+    // Clear chat
+    chat.innerHTML = "";
+    removeButtons();
+    // Reset textarea
+    textarea.value = "";
+    textarea.style.height = "auto";
+    textarea.setAttribute("disabled", "true");
+    textarea.placeholder = "Please finish the setup steps above...";
+    updateSendBtn();
+    // Start fresh
+    initializeSession();
+  }
+  // Close overlay on backdrop click
+  document.getElementById("confirm-overlay").addEventListener("click", e => {
+    if (e.target === document.getElementById("confirm-overlay")) closeConfirm();
+  });
+
+  // ── Session Flow ──────────────────────────────────────────────────────
+  async function initializeSession() {
+    const { bubble } = addMessage("assistant", "", [], true);
+    try {
+      const res = await fetch("http://localhost:8000/session/start", { method: "POST" });
+      const data = await res.json();
+      currentSessionId = data.session_id;
+      currentPhase = "intake";
+      bubble.innerHTML = formatText(data.question);
+      if (data.button_labels) {
+        renderButtonLabels(data.button_labels);
+        textarea.setAttribute("disabled", "true");
+        textarea.placeholder = "Select an identity profile option above...";
+      }
+    } catch (err) {
+      bubble.innerHTML = "Backend connection failed. Is your Uvicorn server running?";
+    }
+  }
+
+  async function handleIntakeSubmission(rawAnswerValue, displayLabel) {
+    if (isLoading) return;
+    removeButtons();
+    isLoading = true;
+
+    addMessage("user", displayLabel);
+    const { bubble: typingBubble } = addMessage("assistant", "", [], true);
+
+    try {
+      const res = await fetch("http://localhost:8000/session/intake", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ session_id: currentSessionId, answer: rawAnswerValue })
+      });
+      const data = await res.json();
+      currentPhase = data.phase;
+
+      if (data.phase === "intake") {
+        typingBubble.innerHTML = formatText(data.question);
+        if (data.button_labels) {
+          renderButtonLabels(data.button_labels);
+          textarea.setAttribute("disabled", "true");
+        } else {
+          // Free-text situation step
+          enableChat("Describe your situation in detail...");
+        }
+
+      } else if (data.phase === "rag") {
+        // Show the transition/confirmation message
+        typingBubble.innerHTML = formatText(data.message);
+        currentPhase = "rag";
+
+        // ── IMPROVEMENT 1: Auto-answer using the situation text ──────────
+        // If the user's intake answer was free text (their situation
+        // description), immediately fire it as the first RAG query so
+        // they don't have to retype it.
+        if (pendingSituationText) {
+          const situationCopy = pendingSituationText;
+          pendingSituationText = null;
+          // Small delay so the transition message is visible first
+          setTimeout(() => {
+            isLoading = false;
+            updateSendBtn();
+            _fireRAGQuery(situationCopy);
+          }, 600);
+        } else {
+          enableChat();
+          isLoading = false;
+          updateSendBtn();
+        }
+        return; // skip the isLoading = false at the bottom
+      }
+    } catch (err) {
+      typingBubble.innerHTML = "Error processing intake. Please try again.";
+    }
+
+    isLoading = false;
+    updateSendBtn();
+  }
+
+  // ── Streaming RAG core ────────────────────────────────────────────────
+  // Shared SSE consumer used by both _fireRAGQuery and sendRAGQuery.
+  // Receives server-sent events and renders tokens into `bubble` as they
+  // arrive, then appends sources and re-enables the input when done.
+  async function _streamRAG(text, bubble, wrap) {
+    let accumulated = "";
+    let streamStarted = false; // flip once first token arrives
+
+    try {
+      const res = await fetch("http://localhost:8000/session/message/stream", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ session_id: currentSessionId, message: text }),
+      });
+
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+
+        buffer += decoder.decode(value, { stream: true });
+
+        // SSE lines are separated by double newlines; split and process each
+        const parts = buffer.split("\n\n");
+        buffer = parts.pop(); // keep any incomplete chunk for next iteration
+
+        for (const part of parts) {
+          const line = part.trim();
+          if (!line.startsWith("data:")) continue;
+
+          let evt;
+          try { evt = JSON.parse(line.slice(5).trim()); }
+          catch { continue; }
+
+          if (evt.type === "token") {
+            if (!streamStarted) {
+              // Replace the typing indicator with the first token
+              bubble.innerHTML = "";
+              streamStarted = true;
+            }
+            accumulated += evt.text;
+            // Re-render the full accumulated text each time so bold/newline
+            // formatting is always applied on complete markdown spans.
+            bubble.innerHTML = formatText(accumulated);
+            chat.scrollTop = chat.scrollHeight;
+
+          } else if (evt.type === "sources") {
+            appendSources(wrap, evt.urls);
+
+          } else if (evt.type === "done") {
+            break;
+          }
+        }
+      }
+    } catch (err) {
+      bubble.innerHTML = "Stream error. Please try again.";
+    }
+
+    enableChat();
+    isLoading = false;
+    updateSendBtn();
+    chat.scrollTop = chat.scrollHeight;
+  }
+
+  // Internal: fire a RAG query without a new user bubble
+  // (used for the auto-fired situation text, which was already shown).
+  async function _fireRAGQuery(text) {
+    if (isLoading) return;
+    isLoading = true;
+    updateSendBtn();
+    textarea.setAttribute("disabled", "true");
+
+    const { bubble, wrap } = addMessage("assistant", "", [], true);
+    await _streamRAG(text, bubble, wrap);
+  }
+
+  async function sendRAGQuery() {
+    const userText = textarea.value.trim();
     if (!userText || isLoading) return;
 
     textarea.value = "";
     textarea.style.height = "auto";
     updateSendBtn();
-    removeSuggestions();
     isLoading = true;
+    textarea.setAttribute("disabled", "true");
 
     addMessage("user", userText);
-
-    const { row: typingRow, bubble: typingBubble, wrap: typingWrap } = addMessage("assistant", "", [], true);
-
-    conversationHistory.push({ role: "user", content: userText });
-
-    try {
-      const res = await fetch("http://localhost:8000/query", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ question: userText }),
-      });
-      const data = await res.json();
-      const reply = data.answer || "Sorry, I couldn't process that.";
-      const sources = data.sources || [];
-
-      // Replace typing indicator with real response
-      typingBubble.innerHTML = formatText(reply);
-
-      // Render source pills into the wrap div
-      if (sources.length > 0) {
-        const srcDiv = document.createElement("div");
-        srcDiv.className = "sources";
-        sources.forEach((url, i) => {
-          const a = document.createElement("a");
-          a.href = url; a.target = "_blank"; a.rel = "noreferrer";
-          a.className = "source-pill";
-          a.textContent = `↗ Source ${i + 1}`;
-          srcDiv.appendChild(a);
-        });
-        typingWrap.appendChild(srcDiv); // ← attach below the bubble
-      }
-
-    } catch (err) {
-      typingBubble.innerHTML = "I'm having trouble connecting right now. Please try again shortly.";
-    }
-
-    isLoading = false;
-    chat.scrollTop = chat.scrollHeight;
+    const { bubble, wrap } = addMessage("assistant", "", [], true);
+    await _streamRAG(userText, bubble, wrap);
   }
 
-  // ── Input auto-resize & button state ─────────────────────────
+  function runUnifiedInputRouting() {
+    if (currentPhase === "intake") {
+      const txt = textarea.value.trim();
+      if (!txt) return;
+      // Cache it so we can auto-fire it once RAG phase begins
+      pendingSituationText = txt;
+      textarea.value = "";
+      textarea.style.height = "auto";
+      handleIntakeSubmission(txt, txt);
+    } else {
+      sendRAGQuery();
+    }
+  }
+
+  // ── Input Management ──────────────────────────────────────────────────
   function updateSendBtn() {
     const hasText = textarea.value.trim().length > 0;
-    sendBtn.className = hasText && !isLoading ? "active" : "inactive";
-    const iconColor = hasText && !isLoading ? "#080f1a" : "rgba(201,168,76,0.4)";
+    const isDisabled = textarea.hasAttribute("disabled");
+    const active = hasText && !isLoading && !isDisabled;
+    sendBtn.className = active ? "active" : "inactive";
+    const iconColor = active ? "#080f1a" : "rgba(201,168,76,0.4)";
     sendBtn.innerHTML = `
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
         <path d="M22 2L11 13" stroke="${iconColor}" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
@@ -393,16 +630,18 @@ TONE: Calm, clear, and supportive. Speak directly to the user's need.`;
   });
 
   textarea.addEventListener("keydown", e => {
-    if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendMessage(); }
+    if (e.key === "Enter" && !e.shiftKey && !textarea.hasAttribute("disabled")) {
+      e.preventDefault();
+      runUnifiedInputRouting();
+    }
   });
 
-  sendBtn.addEventListener("click", () => sendMessage());
+  sendBtn.addEventListener("click", () => {
+    if (!sendBtn.classList.contains("inactive")) runUnifiedInputRouting();
+  });
 
-  // ── Init ──────────────────────────────────────────────────────
-  addMessage("assistant",
-    "Welcome to AsyLex's legal resource assistant. I can help you find relevant organizations and support services based on your situation.\n\nPlease describe your circumstances and I'll do my best to connect you with the right resources."
-  );
-  addSuggestions();
+  // Init
+  initializeSession();
 </script>
 </body>
 </html>
