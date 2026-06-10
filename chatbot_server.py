@@ -22,7 +22,8 @@ import pickle
 import uuid
 import time
 import sys
-import requests
+import httpx
+import tiktoken
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -248,26 +249,48 @@ print("Loading reranker model...")
 reranker_model = HuggingFaceCrossEncoder(model_name="BAAI/bge-reranker-base")
 reranker = CrossEncoderReranker(model=reranker_model, top_n=4)
 
-# ── Thaura API client ─────────────────────────────────────────────────────────
-_THAURA_API_KEY = os.environ.get("THAURA_API_KEY")
-if not _THAURA_API_KEY:
-    sys.exit("ERROR: THAURA_API_KEY environment variable is not set.")
+# ── Infomaniak / Apertus API client ───────────────────────────────────────────
+# Set these in your environment:
+#   export INFOMANIAK_API_KEY="your-token"
+#   export INFOMANIAK_PRODUCT_ID="your-product-id"  (GET /1/ai to retrieve it)
 
-THAURA_API_URL = "https://backend.thaura.ai/v1/chat/completions"
-THAURA_MODEL   = "thaura"
-THAURA_HEADERS = {
-    "Authorization": f"Bearer {_THAURA_API_KEY}",
+_INFOMANIAK_API_KEY = os.environ.get("INFOMANIAK_API_KEY")
+_INFOMANIAK_PRODUCT_ID = os.environ.get("INFOMANIAK_PRODUCT_ID")
+if not _INFOMANIAK_API_KEY:
+    sys.exit("ERROR: INFOMANIAK_API_KEY environment variable is not set.")
+if not _INFOMANIAK_PRODUCT_ID:
+    sys.exit("ERROR: INFOMANIAK_PRODUCT_ID environment variable is not set.")
+
+INFOMANIAK_MODEL    = "swiss-ai/Apertus-70B-Instruct-2509"
+INFOMANIAK_BASE_URL = f"https://api.infomaniak.com/2/ai/{_INFOMANIAK_PRODUCT_ID}/openai/v1"
+
+_INFOMANIAK_HEADERS = {
+    "Authorization": f"Bearer {_INFOMANIAK_API_KEY}",
     "Content-Type":  "application/json",
 }
 
 
-def call_thaura(system_prompt: str, user_prompt: str, max_tokens: int = 1024) -> str:
+def count_tokens_estimate(text: str) -> int:
+    """Fast local token estimate using tiktoken (cl100k_base)."""
+    enc = tiktoken.get_encoding("cl100k_base")
+    return len(enc.encode(text))
+
+
+def call_infomaniak(
+    system_prompt: str,
+    user_prompt: str,
+    max_tokens: int = 1024,
+) -> str:
     """
-    Call the Thaura chat-completions API and return the assistant reply as a string.
-    Raises requests.HTTPError on non-2xx responses.
+    Call the Infomaniak OpenAI-compatible chat-completions endpoint and return
+    the assistant reply as a string.  Logs actual token usage to stdout.
     """
+    full_prompt = f"{system_prompt}\n\n{user_prompt}" if system_prompt else user_prompt
+    estimated = count_tokens_estimate(full_prompt)
+    print(f"[Token Preview] ~{estimated} tokens (tiktoken) → {INFOMANIAK_MODEL}")
+
     payload = {
-        "model": THAURA_MODEL,
+        "model": INFOMANIAK_MODEL,
         "messages": [
             {"role": "system", "content": system_prompt},
             {"role": "user",   "content": user_prompt},
@@ -275,10 +298,20 @@ def call_thaura(system_prompt: str, user_prompt: str, max_tokens: int = 1024) ->
         "temperature": 0.0,
         "max_tokens": max_tokens,
     }
-    response = requests.post(THAURA_API_URL, headers=THAURA_HEADERS, json=payload)
+    response = httpx.post(
+        f"{INFOMANIAK_BASE_URL}/chat/completions",
+        headers=_INFOMANIAK_HEADERS,
+        json=payload,
+        timeout=60.0,
+    )
     response.raise_for_status()
     data = response.json()
-    return data["choices"][0]["message"]["content"]
+
+    answer        = data["choices"][0]["message"]["content"]
+    input_tokens  = data["usage"]["prompt_tokens"]
+    output_tokens = data["usage"]["completion_tokens"]
+    print(f"[Tokens] input={input_tokens} | output={output_tokens} | total={input_tokens + output_tokens}")
+    return answer
 
 
 # ── Retriever builder (called per query, applies metadata pre-filter) ─────────
@@ -355,7 +388,7 @@ REWRITE_USER_TEMPLATE = (
 
 
 def rewrite_query(question: str) -> str:
-    return call_thaura(
+    return call_infomaniak(
         system_prompt=REWRITE_SYSTEM,
         user_prompt=REWRITE_USER_TEMPLATE.format(question=question),
         max_tokens=128,
@@ -368,7 +401,7 @@ ANSWER_SYSTEM = """\
 You are a warm and helpful legal resource recommendation assistant on the \
 Rights in Exile / AsyLex website.
 
-Your job is to help users find the most relevant organisations or resources.
+Your job is to help users find the most relevant resources from ONLY the context below.
 
 STRICT RULES:
 1. Use ONLY the information in the context below. NEVER use outside knowledge.
@@ -376,11 +409,12 @@ STRICT RULES:
 3. Do NOT give legal advice or explain legal concepts.
 4. NEVER hallucinate organisations, URLs, or contact details.
 5. NEVER mention the context or any technical reasoning.
-6. If no relevant resources exist, respond ONLY with:
+6. If the context does not contain a relevant resource, do NOT try to be helpful — just say you couldn't find anything.
+7. If no relevant resources exist, respond ONLY with:
    "I could not find a relevant resource for this question. Please contact \
 AsyLex directly for further assistance."
-7. Respond in the same language the user used.
-8. You have memory of the current conversation — refer to it naturally when relevant."""
+8. Respond in the same language the user used.
+9. You have memory of the current conversation — refer to it naturally when relevant."""
 
 ANSWER_USER_TEMPLATE = """\
 Context from database:
@@ -447,7 +481,7 @@ def extract_country_and_topics(situation: str) -> tuple[str | None, list[str]]:
     user_prompt = EXTRACT_PROMPT.format(situation=situation)
     raw = ""
     try:
-        raw = call_thaura(
+        raw = call_infomaniak(
             system_prompt=EXTRACT_SYSTEM,
             user_prompt=user_prompt,
             max_tokens=256,
@@ -713,7 +747,7 @@ async def session_message(body: MessageRequest):
             history=history_str,
             question=user_message,
         )
-        answer = call_thaura(
+        answer = call_infomaniak(
             system_prompt=ANSWER_SYSTEM,
             user_prompt=user_prompt,
         )
@@ -805,7 +839,7 @@ async def session_message_stream(body: MessageRequest):
         # emit the answer as a single token event so the SSE contract the
         # frontend relies on is fully preserved.
         def _call() -> str:
-            return call_thaura(
+            return call_infomaniak(
                 system_prompt=ANSWER_SYSTEM,
                 user_prompt=user_prompt,
             )
