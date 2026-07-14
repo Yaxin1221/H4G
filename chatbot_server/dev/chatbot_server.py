@@ -28,6 +28,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
@@ -61,15 +62,6 @@ def log_intake(session_id: str, user_role: str | None, country: str | None, topi
 
 
 # ── Intake question tree ──────────────────────────────────────────────────────
-# Each step has an id, question text, options list, and the metadata field it maps to.
-# 'free_text' steps accept any string and tag it as-is.
-# 'multi' steps allow the user to send comma-separated option ids.
-
-# ── Valid metadata values (derived from scraped_data.json) ───────────────────
-# These are the exact strings stored in Qdrant chunk metadata.  The LLM
-# extractor is constrained to return only values from these lists so that
-# Qdrant pre-filters always match real data.
-
 VALID_COUNTRIES: list[str] = [
     "afghanistan", "africa", "albania", "algeria", "american samoa", "andorra",
     "angola", "anguilla", "antigua and barbuda", "argentina", "armenia", "aruba",
@@ -139,22 +131,17 @@ VALID_TOPICS: list[str] = [
 INTAKE_STEPS = [
     {
         "id": "user_role",
-        # Question text is shown in the chat bubble above the buttons.
-        # The HTML renders this step as clickable button chips rather than
-        # a free-text textarea, so the numbered list is omitted here.
         "question": (
             "Welcome to the Rights in Exile Assistant.\n\n"
             "To help me give you the most useful information, could you tell me "
             "who you are?"
         ),
         "type": "single_choice",
-        # Keys are the slug values the HTML sends directly (no number mapping).
         "options": {
             "refugee": "refugee",
             "legal_professional": "legal_professional",
             "researcher": "researcher",
         },
-        # Human-readable labels rendered as buttons in the HTML.
         "button_labels": {
             "refugee": "I am a refugee, asylum seeker, or displaced person",
             "legal_professional": "I am a lawyer, legal professional, or caseworker",
@@ -170,28 +157,15 @@ INTAKE_STEPS = [
             "you are looking for. I'll use this to find the most relevant resources."
         ),
         "type": "free_text",
-        # This field is special: the intake handler passes the answer through
-        # the LLM extractor and populates both `country` and `topics` on the
-        # session.  It does NOT store the raw text anywhere.
         "field": "situation",
     },
 ]
 
 
 # ── In-memory session store ───────────────────────────────────────────────────
-# Structure per session_id:
-# {
-#   "phase": "intake" | "rag",
-#   "intake_step": int,          # index into INTAKE_STEPS
-#   "country": str | None,
-#   "topics": list[str],
-#   "history": [                 # LLM conversation history for multi-turn
-#       {"role": "user"|"assistant", "content": str}, ...
-#   ]
-# }
 SESSIONS: dict[str, dict[str, Any]] = {}
 
-SESSION_TTL = 3600  # seconds; sessions older than this are evicted
+SESSION_TTL = 3600
 SESSION_TIMESTAMPS: dict[str, float] = {}
 
 
@@ -200,7 +174,7 @@ def new_session() -> tuple[str, dict]:
     session = {
         "phase": "intake",
         "intake_step": 0,
-        "user_role": None,   # "refugee" | "legal_professional" | "researcher"
+        "user_role": None,
         "country": None,
         "topics": [],
         "history": [],
@@ -234,12 +208,23 @@ embedding_model = HuggingFaceEmbeddings(
 )
 
 print("Connecting to Qdrant DB...")
-qdrant_client = QdrantClient(path="./qdrant_db")
-vector_db = QdrantVectorStore(
-    client=qdrant_client,
-    collection_name="rag_collection",
-    embedding=embedding_model,
-)
+qdrant_client = None
+vector_db = None
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    global qdrant_client, vector_db
+
+    qdrant_client = QdrantClient(path="./qdrant_db")
+    vector_db = QdrantVectorStore(
+        client=qdrant_client,
+        collection_name="rag_collection",
+        embedding=embedding_model,
+    )
+
+    yield
+    qdrant_client.close()
+
 
 print("Loading BM25 chunks...")
 with open("chunks.pkl", "rb") as f:
@@ -250,10 +235,6 @@ reranker_model = HuggingFaceCrossEncoder(model_name="BAAI/bge-reranker-base")
 reranker = CrossEncoderReranker(model=reranker_model, top_n=4)
 
 # ── Infomaniak / Apertus API client ───────────────────────────────────────────
-# Set these in your environment:
-#   export INFOMANIAK_API_KEY="your-token"
-#   export INFOMANIAK_PRODUCT_ID="your-product-id"  (GET /1/ai to retrieve it)
-
 _INFOMANIAK_API_KEY = os.environ.get("INFOMANIAK_API_KEY")
 _INFOMANIAK_PRODUCT_ID = os.environ.get("INFOMANIAK_PRODUCT_ID")
 if not _INFOMANIAK_API_KEY:
@@ -271,7 +252,6 @@ _INFOMANIAK_HEADERS = {
 
 
 def count_tokens_estimate(text: str) -> int:
-    """Fast local token estimate using tiktoken (cl100k_base)."""
     enc = tiktoken.get_encoding("cl100k_base")
     return len(enc.encode(text))
 
@@ -281,10 +261,6 @@ def call_infomaniak(
     user_prompt: str,
     max_tokens: int = 1024,
 ) -> str:
-    """
-    Call the Infomaniak OpenAI-compatible chat-completions endpoint and return
-    the assistant reply as a string.  Logs actual token usage to stdout.
-    """
     full_prompt = f"{system_prompt}\n\n{user_prompt}" if system_prompt else user_prompt
     estimated = count_tokens_estimate(full_prompt)
     print(f"[Token Preview] ~{estimated} tokens (tiktoken) → {INFOMANIAK_MODEL}")
@@ -314,23 +290,9 @@ def call_infomaniak(
     return answer
 
 
-# ── Retriever builder (called per query, applies metadata pre-filter) ─────────
+# ── Retriever builder ─────────────────────────────────────────────────────────
 
 def build_retriever(country: str | None, topics: list[str]) -> ContextualCompressionRetriever:
-    """
-    Build a hybrid BM25 + dense retriever pre-filtered by country and topics.
-
-    Qdrant filter logic:
-      - If a country was specified, prefer chunks whose metadata.countries
-        contains that country.  We do a soft filter: if the filtered set is
-        empty we fall back to unfiltered to avoid dead ends.
-      - Topics filter works the same way.
-
-    BM25 is always built from the full chunk set (it has no filter API),
-    so the filtering only applies to the dense retriever side.  The reranker
-    then selects the best 4 across both lists.
-    """
-    # Build Qdrant filter dict for LangChain
     must_conditions = []
 
     if country:
@@ -340,7 +302,6 @@ def build_retriever(country: str | None, topics: list[str]) -> ContextualCompres
         })
 
     if topics:
-        # OR across selected topics: at least one must match
         topic_conditions = [
             {"key": "metadata.topics", "match": {"value": t}}
             for t in topics
@@ -350,12 +311,8 @@ def build_retriever(country: str | None, topics: list[str]) -> ContextualCompres
 
     search_kwargs: dict[str, Any] = {"k": 8}
     if must_conditions:
-        # search_kwargs["filter"] = {"must": must_conditions}
-        search_kwargs["filter"] = Filter(
-            must=must_conditions
-)
+        search_kwargs["filter"] = Filter(must=must_conditions)
 
-    # Try filtered; if it returns nothing, fall back silently
     dense = vector_db.as_retriever(search_kwargs=search_kwargs)
 
     bm25 = BM25Retriever.from_documents(all_chunks)
@@ -370,6 +327,47 @@ def build_retriever(country: str | None, topics: list[str]) -> ContextualCompres
         base_compressor=reranker,
         base_retriever=ensemble,
     )
+
+
+def retrieve_with_url_trace(
+    retriever: ContextualCompressionRetriever,
+    query: str,
+) -> tuple[list, list[str], list[str]]:
+    ensemble: EnsembleRetriever = retriever.base_retriever
+    bm25_retriever = ensemble.retrievers[0]
+    dense_retriever = ensemble.retrievers[1]
+
+    # Call each retriever separately
+    bm25_docs = bm25_retriever.invoke(query)
+    dense_docs = dense_retriever.invoke(query)
+
+    print(f"  BM25 ({len(bm25_docs)} docs):")
+    for i, doc in enumerate(bm25_docs):
+        print(f"    [{i+1:2d}] {doc.metadata.get('url', 'NO URL')}")
+
+    print(f"  QDRANT ({len(dense_docs)} docs):")
+    for i, doc in enumerate(dense_docs):
+        print(f"    [{i+1:2d}] {doc.metadata.get('url', 'NO URL')}")
+
+    # Ensemble merges and weights them
+    pre_rerank_docs = ensemble.invoke(query)
+    retrieved_urls = [doc.metadata.get("url", "NO URL") for doc in pre_rerank_docs]
+
+    print(f"  ENSEMBLE after merging ({len(pre_rerank_docs)} docs):")
+    for i, url in enumerate(retrieved_urls):
+        print(f"    [{i+1:2d}] {url}")
+
+    # Reranker selects final top_n
+    docs = retriever.invoke(query)
+    final_urls = list(dict.fromkeys(
+        doc.metadata.get("url", "NO URL") for doc in docs
+    ))
+
+    print(f"  POST-RERANK top {len(docs)} (used for answer):")
+    for i, url in enumerate(final_urls):
+        print(f"    [{i+1}] {url}")
+
+    return docs, retrieved_urls, final_urls
 
 
 # ── Query rewriting ───────────────────────────────────────────────────────────
@@ -426,14 +424,14 @@ Conversation so far:
 User's latest message:
 {question}
 
-Relevant resources:""" 
+Relevant resources:"""
 
 
 def format_history(history: list[dict]) -> str:
     if not history:
         return "(no prior messages)"
     lines = []
-    for msg in history[-8:]:   # keep last 8 turns to stay within context window
+    for msg in history[-8:]:
         role = "User" if msg["role"] == "user" else "Assistant"
         lines.append(f"{role}: {msg['content']}")
     return "\n".join(lines)
@@ -474,10 +472,6 @@ EXTRACT_SYSTEM = (
 
 
 def extract_country_and_topics(situation: str) -> tuple[str | None, list[str]]:
-    """
-    Call Thaura to extract a normalised country and topic list from free text.
-    Returns (country_or_None, topics_list).  Falls back to (None, []) on any error.
-    """
     user_prompt = EXTRACT_PROMPT.format(situation=situation)
     raw = ""
     try:
@@ -486,11 +480,9 @@ def extract_country_and_topics(situation: str) -> tuple[str | None, list[str]]:
             user_prompt=user_prompt,
             max_tokens=256,
         ).strip()
-        # Strip accidental markdown fences
         raw = raw.replace("```json", "").replace("```", "").strip()
         parsed = json.loads(raw)
         country = parsed.get("country")
-        # Validate country against known list
         if country and country.lower() not in VALID_COUNTRIES:
             country = None
         topics: list[str] = [
@@ -505,7 +497,7 @@ def extract_country_and_topics(situation: str) -> tuple[str | None, list[str]]:
 
 # ── FastAPI app ───────────────────────────────────────────────────────────────
 
-app = FastAPI(title="Rights in Exile Chatbot", redirect_slashes=False)
+app = FastAPI(title="Rights in Exile Chatbot", redirect_slashes=False, lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
@@ -521,7 +513,6 @@ class StartResponse(BaseModel):
     session_id: str
     question: str
     step: str
-    # Present when the first step is a button-choice step.
     button_labels: dict[str, str] | None = None
 
 
@@ -531,13 +522,11 @@ class IntakeRequest(BaseModel):
 
 
 class IntakeResponse(BaseModel):
-    phase: str                        # "intake" | "rag"
-    question: str | None = None       # next question (intake phase only)
+    phase: str
+    question: str | None = None
     step: str | None = None
-    # When the next step has button options, these are sent so the HTML can
-    # render clickable chips instead of a free-text textarea.
     button_labels: dict[str, str] | None = None
-    message: str | None = None        # transition message (when phase → rag)
+    message: str | None = None
 
 
 class MessageRequest(BaseModel):
@@ -547,6 +536,9 @@ class MessageRequest(BaseModel):
 
 class MessageResponse(BaseModel):
     answer: str
+    # URLs from all ensemble retriever docs BEFORE reranking
+    retrieved_urls: list[str]
+    # Deduplicated URLs from the reranked docs actually used for the answer
     sources: list[str]
 
 
@@ -560,7 +552,6 @@ class AnalyticsSummary(BaseModel):
 
 @app.post("/session/start", response_model=StartResponse)
 async def session_start():
-    """Create a new session and return the first intake question."""
     evict_stale_sessions()
     sid, _ = new_session()
     first_step = INTAKE_STEPS[0]
@@ -574,11 +565,6 @@ async def session_start():
 
 @app.post("/session/reset")
 async def session_reset(body: IntakeRequest):
-    """
-    Reset an existing session back to intake phase.
-    Convenience endpoint for the 'New Chat' button in the frontend.
-    The client may also simply call /session/start to get a brand-new session.
-    """
     session = get_session(body.session_id)
     session["phase"] = "intake"
     session["intake_step"] = 0
@@ -597,10 +583,6 @@ async def session_reset(body: IntakeRequest):
 
 @app.post("/session/intake", response_model=IntakeResponse)
 async def session_intake(body: IntakeRequest):
-    """
-    Receive user answer for the current intake step.
-    Advances through intake steps; when all are done, transitions to RAG phase.
-    """
     session = get_session(body.session_id)
 
     if session["phase"] != "intake":
@@ -610,10 +592,7 @@ async def session_intake(body: IntakeRequest):
     step = INTAKE_STEPS[step_index]
     answer = body.answer.strip()
 
-    # Parse answer according to step type
     if step["id"] == "situation":
-        # Free-text situation description → LLM extracts country + topics.
-        # We do NOT store the raw text on the session.
         country, topics = extract_country_and_topics(answer)
         session["country"] = country
         session["topics"] = topics
@@ -623,11 +602,8 @@ async def session_intake(body: IntakeRequest):
         )
 
     elif step["type"] == "single_choice":
-        # The HTML sends the slug directly (e.g. "refugee"), so look it up in
-        # the options values.  Fall back to "researcher" as a safe default.
         answer_slug = answer.strip().lower()
         if answer_slug in step["options"]:
-            # Key is already the slug (new format)
             session[step["field"]] = step["options"][answer_slug]
         elif answer_slug in step["options"].values():
             session[step["field"]] = answer_slug
@@ -635,7 +611,6 @@ async def session_intake(body: IntakeRequest):
             session[step["field"]] = "researcher"
 
     elif step["type"] == "free_text":
-        # Generic free-text step (none currently, but kept for extensibility)
         session[step["field"]] = answer.lower() if answer else None
 
     elif step["type"] == "multi_choice":
@@ -649,10 +624,8 @@ async def session_intake(body: IntakeRequest):
             selected_topics = [answer.lower()]
         session[step["field"]] = selected_topics
 
-    # Advance to next intake step
     session["intake_step"] = step_index + 1
 
-    # Check if intake is complete
     if session["intake_step"] >= len(INTAKE_STEPS):
         session["phase"] = "rag"
         log_intake(
@@ -663,7 +636,6 @@ async def session_intake(body: IntakeRequest):
         )
         country_str = session.get("country") or "your location"
         raw_topics  = session.get("topics", [])
-        # Pretty-print topic slugs for the transition message
         topic_labels = {
             "asylum_procedure":          "asylum procedure",
             "coi_country_of_origin":     "country of origin information",
@@ -690,7 +662,6 @@ async def session_intake(body: IntakeRequest):
         )
         return IntakeResponse(phase="rag", message=transition_msg)
 
-    # Return next intake question
     next_step = INTAKE_STEPS[session["intake_step"]]
     return IntakeResponse(
         phase="intake",
@@ -702,10 +673,6 @@ async def session_intake(body: IntakeRequest):
 
 @app.post("/session/message", response_model=MessageResponse)
 async def session_message(body: MessageRequest):
-    """
-    Multi-turn RAG endpoint. Requires completed intake phase.
-    Appends messages to session history and returns contextualised answer.
-    """
     session = get_session(body.session_id)
 
     if session["phase"] != "rag":
@@ -718,24 +685,21 @@ async def session_message(body: MessageRequest):
     if not user_message:
         raise HTTPException(status_code=400, detail="Empty message.")
 
-    # Build retriever with session's intake filters
     retriever = build_retriever(
         country=session.get("country"),
         topics=session.get("topics", []),
     )
 
-    # Rewrite user query for retrieval (but answer with original wording)
     rewritten = rewrite_query(user_message)
     print(f"[{body.session_id[:8]}] rewrite: '{user_message}' → '{rewritten}'")
 
-    docs = retriever.invoke(rewritten)
+    docs, retrieved_urls, final_urls = retrieve_with_url_trace(retriever, rewritten)
 
     if not docs:
         answer = (
             "I could not find a relevant resource for this question. "
             "Please contact AsyLex directly for further assistance."
         )
-        sources: list[str] = []
     else:
         context = "\n\n".join(
             f"URL: {doc.metadata.get('url', '')}\n{doc.page_content}"
@@ -751,30 +715,26 @@ async def session_message(body: MessageRequest):
             system_prompt=ANSWER_SYSTEM,
             user_prompt=user_prompt,
         )
-        sources = list({
-            doc.metadata["url"]
-            for doc in docs
-            if "url" in doc.metadata
-        })
 
-    # Append to session history
     session["history"].append({"role": "user", "content": user_message})
     session["history"].append({"role": "assistant", "content": answer})
 
-    return MessageResponse(answer=answer, sources=sources)
-
-
+    return MessageResponse(
+        answer=answer,
+        retrieved_urls=retrieved_urls,
+        sources=final_urls,
+    )
 
 
 @app.post("/session/message/stream")
 async def session_message_stream(body: MessageRequest):
     """
     Streaming variant of /session/message.
-    Returns a text/event-stream (SSE) where each event is one of:
-      data: {"type":"token","text":"..."}   – streamed LLM token
-      data: {"type":"sources","urls":[...]} – source URLs, sent once at the end
-      data: {"type":"done"}                 – signals end of stream
-    The full answer is also appended to session history before the stream closes.
+    SSE events:
+      data: {"type":"token","text":"..."}
+      data: {"type":"retrieved_urls","urls":[...]}   ← all pre-rerank URLs
+      data: {"type":"sources","urls":[...]}           ← post-rerank URLs used for answer
+      data: {"type":"done"}
     """
     session = get_session(body.session_id)
 
@@ -788,17 +748,16 @@ async def session_message_stream(body: MessageRequest):
     if not user_message:
         raise HTTPException(status_code=400, detail="Empty message.")
 
-    # Retrieval (done synchronously before streaming begins)
     retriever = build_retriever(
         country=session.get("country"),
         topics=session.get("topics", []),
     )
     rewritten = rewrite_query(user_message)
     print(f"[{body.session_id[:8]}] stream rewrite: '{user_message}' → '{rewritten}'")
-    docs = retriever.invoke(rewritten)
+
+    docs, retrieved_urls, final_urls = retrieve_with_url_trace(retriever, rewritten)
 
     if not docs:
-        # No docs — stream the fallback message as a single token then close
         fallback = (
             "I could not find a relevant resource for this question. "
             "Please contact AsyLex directly for further assistance."
@@ -809,6 +768,7 @@ async def session_message_stream(body: MessageRequest):
         async def no_docs_stream():
             import json as _json
             yield f"data: {_json.dumps({'type': 'token', 'text': fallback})}\n\n"
+            yield f"data: {_json.dumps({'type': 'retrieved_urls', 'urls': []})}\n\n"
             yield f"data: {_json.dumps({'type': 'sources', 'urls': []})}\n\n"
             yield f"data: {_json.dumps({'type': 'done'})}\n\n"
 
@@ -818,11 +778,6 @@ async def session_message_stream(body: MessageRequest):
         f"URL: {doc.metadata.get('url', '')}\n{doc.page_content}"
         for doc in docs
     )
-    sources = list({
-        doc.metadata["url"]
-        for doc in docs
-        if "url" in doc.metadata
-    })
     history_str = format_history(session["history"])
     user_prompt = ANSWER_USER_TEMPLATE.format(
         context=context,
@@ -834,10 +789,6 @@ async def session_message_stream(body: MessageRequest):
         import json as _json
         loop = asyncio.get_event_loop()
 
-        # Thaura's REST API returns the full completion in one response.
-        # We run it in a thread pool so we don't block the event loop, then
-        # emit the answer as a single token event so the SSE contract the
-        # frontend relies on is fully preserved.
         def _call() -> str:
             return call_infomaniak(
                 system_prompt=ANSWER_SYSTEM,
@@ -846,12 +797,12 @@ async def session_message_stream(body: MessageRequest):
 
         answer = await loop.run_in_executor(None, _call)
 
-        # Persist to session history
         session["history"].append({"role": "user", "content": user_message})
         session["history"].append({"role": "assistant", "content": answer})
 
         yield f"data: {_json.dumps({'type': 'token', 'text': answer})}\n\n"
-        yield f"data: {_json.dumps({'type': 'sources', 'urls': sources})}\n\n"
+        yield f"data: {_json.dumps({'type': 'retrieved_urls', 'urls': retrieved_urls})}\n\n"
+        yield f"data: {_json.dumps({'type': 'sources', 'urls': final_urls})}\n\n"
         yield f"data: {_json.dumps({'type': 'done'})}\n\n"
 
     return StreamingResponse(token_stream(), media_type="text/event-stream")
@@ -859,7 +810,6 @@ async def session_message_stream(body: MessageRequest):
 
 @app.get("/analytics/summary", response_model=AnalyticsSummary)
 async def analytics_summary():
-    """Return aggregated counts of intake choices from intake_log.jsonl."""
     if not ANALYTICS_LOG.exists():
         return AnalyticsSummary(total_sessions=0, top_countries={}, top_topics={})
 
@@ -883,7 +833,6 @@ async def analytics_summary():
             for t in record.get("topics", []):
                 topic_counts[t] = topic_counts.get(t, 0) + 1
 
-    # Sort descending
     top_countries = dict(sorted(country_counts.items(), key=lambda x: -x[1]))
     top_topics = dict(sorted(topic_counts.items(), key=lambda x: -x[1]))
 
@@ -903,8 +852,6 @@ print("AsyLex Assistant Ready.")
 
 @app.on_event("startup")
 async def _print_routes():
-    """Print all registered routes at startup so you can confirm the server
-    is running the correct file version."""
     routes = [
         f"  {m:8s} {r.path}"
         for r in app.routes

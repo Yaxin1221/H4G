@@ -71,6 +71,11 @@ client = QdrantClient(path="./qdrant_db")
 sample_vector = embedding_model.embed_query("test")
 dim = len(sample_vector)
 
+# Delete existing collection if it exists, then recreate fresh
+if client.collection_exists("rag_collection"):
+    print("Dropping existing rag_collection...")
+    client.delete_collection("rag_collection")
+
 client.create_collection(
     collection_name="rag_collection",
     vectors_config=VectorParams(size=dim, distance=Distance.COSINE),
