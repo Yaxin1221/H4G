@@ -191,6 +191,44 @@
       border-color: rgba(201,168,76,0.5);
     }
 
+    /* Country Picker */
+    #country-picker {
+      display: flex; flex-direction: column; gap: 10px;
+      margin-top: 12px; width: 100%; max-width: 480px;
+    }
+    #country-search {
+      background: rgba(245,240,232,0.05);
+      border: 1px solid rgba(201,168,76,0.25);
+      border-radius: 12px; padding: 11px 14px;
+      color: var(--cream); font-size: 14px;
+      font-family: 'DM Sans', sans-serif; outline: none;
+      transition: border-color 0.2s;
+    }
+    #country-search::placeholder { color: rgba(245,240,232,0.3); }
+    #country-search:focus { border-color: rgba(201,168,76,0.55); }
+    #country-list {
+      max-height: 220px; overflow-y: auto;
+      display: flex; flex-direction: column; gap: 6px;
+      border: 1px solid rgba(201,168,76,0.15);
+      border-radius: 12px; padding: 6px;
+    }
+    .country-option {
+      background: rgba(245,240,232,0.04);
+      border: 1px solid transparent;
+      border-radius: 9px; padding: 10px 14px;
+      color: var(--cream); font-size: 13.5px;
+      cursor: pointer; font-family: 'DM Sans', sans-serif;
+      transition: all 0.2s; text-align: left; line-height: 1.4;
+    }
+    .country-option:hover {
+      background: rgba(201,168,76,0.15);
+      border-color: rgba(201,168,76,0.5);
+    }
+    .country-option-empty {
+      color: rgba(245,240,232,0.35); font-size: 13px;
+      font-family: 'DM Sans', sans-serif; padding: 10px 14px;
+    }
+
     /* ── INPUT ── */
     #input-area { width: 100%; max-width: 760px; padding: 0 24px 28px; }
     #input-box {
@@ -380,6 +418,55 @@
   function removeButtons() {
     const s = document.getElementById("suggestions");
     if (s) s.remove();
+    const c = document.getElementById("country-picker");
+    if (c) c.remove();
+  }
+
+  function renderCountryPicker(options, labels) {
+    removeButtons();
+    const container = document.createElement("div");
+    container.id = "country-picker";
+
+    const search = document.createElement("input");
+    search.id = "country-search";
+    search.type = "text";
+    search.placeholder = "Type to search countries...";
+
+    const list = document.createElement("div");
+    list.id = "country-list";
+
+    function renderList(filter) {
+      list.innerHTML = "";
+      const q = filter.trim().toLowerCase();
+      const matches = options
+        .filter(value => (labels[value] || value).toLowerCase().includes(q))
+        .sort((a, b) => (labels[a] || a).localeCompare(labels[b] || b));
+
+      if (matches.length === 0) {
+        const empty = document.createElement("div");
+        empty.className = "country-option-empty";
+        empty.textContent = "No matching country found.";
+        list.appendChild(empty);
+        return;
+      }
+
+      matches.forEach(value => {
+        const label = labels[value] || value;
+        const btn = document.createElement("button");
+        btn.className = "country-option";
+        btn.textContent = label;
+        btn.onclick = () => handleIntakeSubmission(value, label);
+        list.appendChild(btn);
+      });
+    }
+
+    search.addEventListener("input", () => renderList(search.value));
+
+    container.appendChild(search);
+    container.appendChild(list);
+    chat.appendChild(container);
+    renderList("");
+    chat.scrollTop = chat.scrollHeight;
   }
 
   function enableChat(placeholder = "Ask a question about your matching resources...") {
@@ -458,7 +545,11 @@
 
       if (data.phase === "intake") {
         typingBubble.innerHTML = formatText(data.question);
-        if (data.button_labels) {
+        if (data.country_options) {
+          renderCountryPicker(data.country_options, data.country_labels || {});
+          textarea.setAttribute("disabled", "true");
+          textarea.placeholder = "Select a country above...";
+        } else if (data.button_labels) {
           renderButtonLabels(data.button_labels);
           textarea.setAttribute("disabled", "true");
         } else {
